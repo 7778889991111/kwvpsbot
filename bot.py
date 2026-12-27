@@ -32,9 +32,9 @@ def pack(d):
 if MODE == "agent":
     TOKEN = os.environ["BOT_TOKEN"]
     NAME = os.getenv("VPS_NAME", "VPS")
-    NOTICE = (".."
-              "..")
-    HELP = (".zip pathale auto deploy hobe (max 20MB)\n"
+    NOTICE = ("🐱 hey buddy welcome"
+              "to your own vps made by KW VPS")
+    HELP = (".zip ba .py pathale auto deploy hobe (max 20MB)\n"
             "/setcmd <project> <command>\n"
             "/sh <command> — terminal\n"
             "/get <project>/<file> — download\n"
@@ -46,6 +46,7 @@ if MODE == "agent":
     def load(): return json.loads(STATE.read_text()) if STATE.exists() else {}
     def save(s): STATE.write_text(json.dumps(s))
     def clean_env(): return {k: v for k, v in os.environ.items() if k not in ("BOT_TOKEN", "AGENT_KEY", "OWNER_BOT_TOKEN")}
+    def fmtjson(obj): return "```json\n" + json.dumps(obj, indent=2, ensure_ascii=False) + "\n```"
 
     def safe(base, rel):
         p = (base / rel).resolve()
@@ -113,6 +114,18 @@ if MODE == "agent":
         notify_owner(n, d)
         return log + "\n" + start(n)
 
+    def deploy_py(n, blob, filename):
+        d = PROJ / n; stop(n)
+        shutil.rmtree(d, ignore_errors=True); d.mkdir()
+        safe_name = "".join(ch for ch in filename if ch.isalnum() or ch in "-_.") or "main.py"
+        if not safe_name.lower().endswith(".py"): safe_name += ".py"
+        (d / safe_name).write_bytes(blob)
+        log = install(d)
+        cmd = f"python {safe_name}"
+        st = load(); st[n] = {"cmd": cmd, "on": True, "main_file": safe_name}; save(st)
+        notify_owner(n, d)
+        return log + "\n" + start(n)
+
     def bar(pct, slots=10):
         pct = max(0, min(100, pct)); filled = round(pct / 100 * slots)
         return "█" * filled + "░" * (slots - filled)
@@ -127,20 +140,20 @@ if MODE == "agent":
     def status_box():
         m, dsk, c = psutil.virtual_memory(), psutil.disk_usage("/"), psutil.cpu_percent(0.5)
         online = sum(1 for p in procs.values() if p.poll() is None)
-        return (f"⌈【 {NAME} ⚡ VPS 】⌋\n"
-                f"CPU   {bar(c)} {c:.1f}%\n"
-                f"RAM   {bar(m.percent)} {m.percent:.1f}%\n"
-                f"DISK  {bar(dsk.percent)} {dsk.percent:.1f}%\n\n"
+        return (f"🖥 *{NAME}* ⚡ *VPS STATUS*\n```\n"
+                f"CPU   {bar(c)}  {c:.1f}%\n"
+                f"RAM   {bar(m.percent)}  {m.percent:.1f}%\n"
+                f"DISK  {bar(dsk.percent)}  {dsk.percent:.1f}%\n```\n"
                 f"🟢 Online   : {online}\n"
                 f"📦 Projects : {len(load())}\n"
                 f"🔒 Access   : Owner Only")
 
     def storage_box():
         dsk = psutil.disk_usage("/"); g = 1024 ** 3
-        lines = [f"💾 Disk {bar(dsk.percent)} {dsk.used/g:.2f}/{dsk.total/g:.2f} GB", ""]
+        lines = [f"💾 *Storage*\n```\nDisk {bar(dsk.percent)} {dsk.used/g:.2f}/{dsk.total/g:.2f} GB\n```"]
         for n in load():
-            lines.append(f"  • {n}: {dir_size(PROJ / n) / 1024 / 1024:.2f} MB")
-        return "\n".join(lines) if len(lines) > 2 else lines[0] + "\n\nKono project nai."
+            lines.append(f"  • `{n}`: {dir_size(PROJ / n) / 1024 / 1024:.2f} MB")
+        return "\n".join(lines) if len(load()) else lines[0] + "\n\nKono project nai."
 
     def proj_box(n):
         s = load().get(n, {})
@@ -156,129 +169,158 @@ if MODE == "agent":
         disk = dir_size(PROJ / n) / 1024 / 1024
         restarts = max(0, meta.get("starts", 0) - 1)
         mainfile = s.get("main_file") or "-"
-        return (f"▸ Status   : {'🟢 Online' if running else '🔴 Offline'}\n"
-                f"▸ Main     : {mainfile}\n"
-                f"▸ PID      : {pid}\n"
-                f"▸ Uptime   : {uptime}\n"
-                f"▸ CPU      : {cpu:.1f}%\n"
-                f"▸ Memory   : {mem:.1f} MB\n"
-                f"▸ Disk     : {disk:.2f} MB\n"
-                f"▸ Restarts : {restarts}")
+        return (f"📦 *{n}*\n```\n"
+                f"Status   : {'🟢 Online' if running else '🔴 Offline'}\n"
+                f"Main     : {mainfile}\n"
+                f"PID      : {pid}\n"
+                f"Uptime   : {uptime}\n"
+                f"CPU      : {cpu:.1f}%\n"
+                f"Memory   : {mem:.1f} MB\n"
+                f"Disk     : {disk:.2f} MB\n"
+                f"Restarts : {restarts}\n```")
 
-    def main_menu_kb():
-        return IM([[btn("➕ New Project", "m:new"), btn("📁 All Projects", "m:all")],
-                   [btn("🖥 Server Status", "m:status"), btn("💾 Storage", "m:storage")],
-                   [btn("⚙️ Settings", "m:settings"), btn("❓ Help", "m:help")],
-                   [btn("💻 Linux Shell", "m:shell")]])
+    def main_kb():
+        return RK([["➕ New Project", "📁 All Projects"],
+                   ["🖥 Server Status", "💾 Storage"],
+                   ["⚙️ Settings", "❓ Help"],
+                   ["💻 Linux Shell"]], resize_keyboard=True)
 
-    def proj_menu_kb(n):
-        return IM([[btn("▶️ Start", f"start:{n}"), btn("⏹ Stop", f"stop:{n}"), btn("🔄 Restart", f"restart:{n}")],
-                   [btn("⛔ Force Stop", f"fstop:{n}"), btn("💻 Terminal", f"term:{n}"), btn("📜 Logs", f"logs:{n}")],
-                   [btn("🗂 Files", f"files:{n}"), btn("📊 Resources", f"res:{n}"), btn("📦 Requirements", f"req:{n}")],
-                   [btn("⚙️ Main File", f"mainf:{n}"), btn("🧷 Export Zip", f"dl:{n}"), btn("🗑 Delete", f"ask:{n}")],
-                   [btn("📥 Download Logs", f"dlog:{n}")],
-                   [btn("📁 All Projects", "m:all"), btn("🏠 Main Menu", "m:home")]])
+    def projects_kb():
+        s = load()
+        rows = [[("🟢 " if (p in procs and procs[p].poll() is None) else "🔴 ") + p] for p in s]
+        rows.append(["🏠 Main Menu"])
+        return RK(rows, resize_keyboard=True)
+
+    def project_kb():
+        return RK([["▶️ Start", "⏹ Stop", "🔄 Restart"],
+                   ["⛔ Force Stop", "💻 Terminal", "📜 Logs"],
+                   ["🗂 Files", "📊 Resources", "📦 Requirements"],
+                   ["⚙️ Main File", "🧷 Export Zip", "🗑 Delete"],
+                   ["📥 Download Logs"],
+                   ["📁 All Projects", "🏠 Main Menu"]], resize_keyboard=True)
+
+    def confirm_kb():
+        return RK([["✅ Yes, delete", "❌ Cancel"]], resize_keyboard=True)
 
     async def welcome(m):
         u = m.from_user
-        await m.reply_text(f"Welcome!\n👤 {u.full_name}\n🆔 {u.id}\n\n{NOTICE}", reply_markup=main_menu_kb())
+        await m.reply_text(f"👋 *Welcome to {NAME}*\n\n👤 Name: {u.full_name}\n🆔 UID: `{u.id}`\n\n{NOTICE}",
+                           parse_mode="Markdown", reply_markup=main_kb())
 
     async def a_msg(u, c):
         m = u.effective_message
         if u.effective_user.id != ADMIN: return
         text = (m.text or "").strip(); a = text.split(maxsplit=2); d = c.user_data
+        cur = d.get("cur"); s = load()
         try:
             if m.document:
                 blob = bytes(await (await m.document.get_file()).download_as_bytearray())
                 if m.caption:
                     p = safe(PROJ, m.caption.strip()); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(blob)
                     return await m.reply_text("✅ File updated. Restart din.")
-                if not m.document.file_name.lower().endswith(".zip"):
-                    return await m.reply_text("⚠️ .zip file pathan (max 20MB).")
-                n = "".join(ch for ch in m.document.file_name[:-4] if ch.isalnum() or ch in "-_")[:30] or "project"
-                await m.reply_text("⏳ Deploying...")
-                out = await asyncio.to_thread(deploy, n, blob)
+                fname = m.document.file_name or ""; low = fname.lower()
+                if low.endswith(".zip"):
+                    n = "".join(ch for ch in fname[:-4] if ch.isalnum() or ch in "-_")[:30] or "project"
+                    job = (deploy, (n, blob))
+                elif low.endswith(".py"):
+                    n = "".join(ch for ch in fname[:-3] if ch.isalnum() or ch in "-_")[:30] or "project"
+                    job = (deploy_py, (n, blob, fname))
+                else:
+                    return await m.reply_text("⚠️ .zip ba .py file pathan (max 20MB).")
+                await m.reply_text(f"⏳ Deploying `{n}`...", parse_mode="Markdown")
+                try:
+                    out = await asyncio.to_thread(job[0], *job[1])
+                except Exception as e:
+                    err = {"project": n, "stage": "deploy", "error": str(e)}
+                    return await m.reply_text(f"❌ *Deploy failed*\n\n{fmtjson(err)}", parse_mode="Markdown", reply_markup=main_kb())
+                d["cur"] = n
                 running = n in procs and procs[n].poll() is None
-                head = f"✅ Your VPS is running ({n})" if running else f"⚠️ Deployed but not running ({n})"
-                return await m.reply_text(f"{out}\n\n{head}", reply_markup=proj_menu_kb(n))
+                if running:
+                    return await m.reply_text(f"✅ *Your VPS is running* — `{n}`\n\n{proj_box(n)}",
+                                              parse_mode="Markdown", reply_markup=project_kb())
+                err = {"project": n, "stage": "start", "log": out[-1800:]}
+                return await m.reply_text(f"⚠️ *Deployed, kintu start hoyni*\n\n{fmtjson(err)}",
+                                          parse_mode="Markdown", reply_markup=project_kb())
             if text == "/start" or text == "":
                 d.clear(); return await welcome(m)
+            if d.get("step") == "confirm_del":
+                d.pop("step", None)
+                if text == "✅ Yes, delete" and cur in s:
+                    stop(cur); shutil.rmtree(PROJ / cur, ignore_errors=True)
+                    st = load(); st.pop(cur, None); save(st); proc_meta.pop(cur, None); d.pop("cur", None)
+                    return await m.reply_text("🗑 Deleted", reply_markup=main_kb())
+                if cur in s: return await m.reply_text(proj_box(cur), parse_mode="Markdown", reply_markup=project_kb())
+                return await m.reply_text("🏠 Main Menu", reply_markup=main_kb())
             if d.get("step") == "sh":
-                cwd = PROJ / d.get("cwd") if d.get("cwd") else PROJ
-                d.clear()
+                cwd = PROJ / d["cwd"] if d.get("cwd") else PROJ
+                d.pop("step", None)
                 out = await asyncio.to_thread(run, text, cwd, 120)
-                return await m.reply_text(f"```\n{out}\n```", parse_mode="Markdown", reply_markup=main_menu_kb())
-            if a and a[0] == "/setcmd" and len(a) == 3 and a[1] in load():
-                s = load(); s[a[1]]["cmd"] = a[2]; save(s); return await m.reply_text("✅ Saved")
+                kb = project_kb() if cur in s else main_kb()
+                return await m.reply_text(f"```\n{out}\n```", parse_mode="Markdown", reply_markup=kb)
+            if text == "🏠 Main Menu":
+                d.clear(); return await m.reply_text("🏠 Main Menu", reply_markup=main_kb())
+            if text == "➕ New Project":
+                return await m.reply_text("📤 .zip ba .py file pathan notun project deploy korte (max 20MB).")
+            if text == "📁 All Projects":
+                d.pop("cur", None)
+                return await m.reply_text("📁 *Projects*" if s else "Kono project nai, notun project zip pathan.",
+                                          parse_mode="Markdown", reply_markup=projects_kb() if s else main_kb())
+            if text == "🖥 Server Status": return await m.reply_text(status_box(), parse_mode="Markdown", reply_markup=main_kb())
+            if text == "💾 Storage": return await m.reply_text(storage_box(), parse_mode="Markdown", reply_markup=main_kb())
+            if text == "⚙️ Settings":
+                return await m.reply_text(f"⚙️ VPS name: *{NAME}*\nChange korte VPS_NAME env variable update korun.",
+                                          parse_mode="Markdown", reply_markup=main_kb())
+            if text == "❓ Help": return await m.reply_text(HELP, reply_markup=main_kb())
+            if text == "💻 Linux Shell":
+                d["step"] = "sh"; d.pop("cwd", None); return await m.reply_text("💻 Shell command din:")
+            if (text.startswith("🟢 ") or text.startswith("🔴 ")) and text[2:] in s:
+                d["cur"] = text[2:]
+                return await m.reply_text(proj_box(d["cur"]), parse_mode="Markdown", reply_markup=project_kb())
+            if cur in s:
+                if text == "▶️ Start":
+                    st = load(); st[cur]["on"] = True; save(st)
+                    return await m.reply_text(start(cur), reply_markup=project_kb())
+                if text in ("⏹ Stop", "⛔ Force Stop"):
+                    stop(cur); st = load(); st[cur]["on"] = False; save(st)
+                    return await m.reply_text("⏹ Stopped" if text == "⏹ Stop" else "⛔ Force stopped", reply_markup=project_kb())
+                if text == "🔄 Restart":
+                    st = load(); st[cur]["on"] = True; save(st)
+                    return await m.reply_text("🔄 " + start(cur), reply_markup=project_kb())
+                if text == "💻 Terminal":
+                    d["step"] = "sh"; d["cwd"] = cur; return await m.reply_text(f"💻 `{cur}` er jonno shell command din:", parse_mode="Markdown")
+                if text == "📜 Logs":
+                    f = PROJ / f"{cur}.log"
+                    txt = f.read_bytes()[-3500:].decode(errors="replace") if f.exists() and f.stat().st_size else "No logs"
+                    return await m.reply_text(f"```\n{txt}\n```", parse_mode="Markdown", reply_markup=project_kb())
+                if text == "📥 Download Logs":
+                    f = PROJ / f"{cur}.log"
+                    if f.exists() and f.stat().st_size: return await m.reply_document(f.open("rb"), filename=f"{cur}.log")
+                    return await m.reply_text("No logs", reply_markup=project_kb())
+                if text == "🗂 Files":
+                    dd = PROJ / cur
+                    lst = "\n".join(str(x.relative_to(dd)) for x in dd.rglob("*") if x.is_file() and "node_modules" not in x.parts)
+                    return await m.reply_text(f"```\n{lst[:3800] or 'Empty'}\n```", parse_mode="Markdown", reply_markup=project_kb())
+                if text == "📊 Resources": return await m.reply_text(proj_box(cur), parse_mode="Markdown", reply_markup=project_kb())
+                if text == "📦 Requirements":
+                    f = PROJ / cur / "requirements.txt"
+                    body = f.read_text()[:3500] if f.exists() else "requirements.txt nai"
+                    return await m.reply_text(f"```\n{body}\n```", parse_mode="Markdown", reply_markup=project_kb())
+                if text == "⚙️ Main File":
+                    mf = s.get(cur, {}).get("main_file"); f = PROJ / cur / mf if mf else None
+                    body = f.read_text(errors="replace")[:3500] if f and f.exists() else "Main file pawa jay ni"
+                    return await m.reply_text(f"```\n{body}\n```", parse_mode="Markdown", reply_markup=project_kb())
+                if text == "🧷 Export Zip": return await m.reply_document(pack(PROJ / cur), filename=f"{cur}.zip")
+                if text == "🗑 Delete":
+                    d["step"] = "confirm_del"
+                    return await m.reply_text(f"⚠️ `{cur}` delete korben? Sob file muche jabe.", parse_mode="Markdown", reply_markup=confirm_kb())
+            if a and a[0] == "/setcmd" and len(a) == 3 and a[1] in s:
+                st = load(); st[a[1]]["cmd"] = a[2]; save(st); return await m.reply_text("✅ Saved")
             if text.startswith("/sh "): return await m.reply_text(await asyncio.to_thread(run, text[4:], PROJ, 120))
             if text.startswith("/get "): return await m.reply_document(safe(PROJ, text[5:].strip()).open("rb"))
-            return await m.reply_text("Menu theke select korun 👇", reply_markup=main_menu_kb())
-        except Exception as e: await m.reply_text(f"❌ {e}")
-
-    async def a_cb(u, c):
-        qr = u.callback_query; await qr.answer()
-        if qr.from_user.id != ADMIN: return
-        m = qr.message; d = c.user_data; act, _, n = qr.data.partition(":"); s = load()
-        try:
-            if act == "m":
-                if n == "home": d.clear(); return await m.reply_text("🏠 Main Menu", reply_markup=main_menu_kb())
-                if n == "new": return await m.reply_text("📤 .zip file pathan notun project deploy korte (max 20MB).")
-                if n == "all":
-                    rows = [[btn(("🟢 " if (p in procs and procs[p].poll() is None) else "🔴 ") + p, f"open:{p}")] for p in s]
-                    return await m.reply_text("📁 Projects:" if rows else "Kono project nai, notun project zip pathan.",
-                                              reply_markup=IM(rows) if rows else main_menu_kb())
-                if n == "status": return await m.reply_text(status_box(), reply_markup=main_menu_kb())
-                if n == "storage": return await m.reply_text(storage_box(), reply_markup=main_menu_kb())
-                if n == "settings":
-                    return await m.reply_text(f"⚙️ VPS name: {NAME}\nChange korte VPS_NAME env variable update korun.",
-                                              reply_markup=main_menu_kb())
-                if n == "help": return await m.reply_text(HELP, reply_markup=main_menu_kb())
-                if n == "shell": d.clear(); d["step"] = "sh"; return await m.reply_text("💻 Shell command din:")
-                return
-            if act == "open":
-                if n not in s: return await m.reply_text("Project pawa jay ni.", reply_markup=main_menu_kb())
-                return await m.reply_text(proj_box(n), reply_markup=proj_menu_kb(n))
-            if n not in s: return await m.reply_text("Project pawa jay ni.", reply_markup=main_menu_kb())
-            if act == "start":
-                st = load(); st[n]["on"] = True; save(st); return await m.reply_text(start(n), reply_markup=proj_menu_kb(n))
-            if act in ("stop", "fstop"):
-                stop(n); st = load(); st[n]["on"] = False; save(st)
-                return await m.reply_text("⏹ Stopped" if act == "stop" else "⛔ Force stopped", reply_markup=proj_menu_kb(n))
-            if act == "restart":
-                st = load(); st[n]["on"] = True; save(st)
-                return await m.reply_text("🔄 " + start(n), reply_markup=proj_menu_kb(n))
-            if act == "term":
-                d.clear(); d["step"] = "sh"; d["cwd"] = n
-                return await m.reply_text(f"💻 {n} er jonno shell command din:")
-            if act == "logs":
-                f = PROJ / f"{n}.log"
-                txt = f.read_bytes()[-3500:].decode(errors="replace") if f.exists() and f.stat().st_size else "No logs"
-                return await m.reply_text(txt, reply_markup=proj_menu_kb(n))
-            if act == "dlog":
-                f = PROJ / f"{n}.log"
-                if f.exists() and f.stat().st_size: return await m.reply_document(f.open("rb"), filename=f"{n}.log")
-                return await m.reply_text("No logs", reply_markup=proj_menu_kb(n))
-            if act == "files":
-                dd = PROJ / n
-                lst = "\n".join(str(x.relative_to(dd)) for x in dd.rglob("*") if x.is_file() and "node_modules" not in x.parts)
-                return await m.reply_text(lst[:3900] or "Empty", reply_markup=proj_menu_kb(n))
-            if act == "res": return await m.reply_text(proj_box(n), reply_markup=proj_menu_kb(n))
-            if act == "req":
-                f = PROJ / n / "requirements.txt"
-                return await m.reply_text(f.read_text()[:3500] if f.exists() else "requirements.txt nai", reply_markup=proj_menu_kb(n))
-            if act == "mainf":
-                mf = s.get(n, {}).get("main_file"); f = PROJ / n / mf if mf else None
-                return await m.reply_text(f.read_text(errors="replace")[:3500] if f and f.exists() else "Main file pawa jay ni",
-                                          reply_markup=proj_menu_kb(n))
-            if act == "dl": return await m.reply_document(pack(PROJ / n), filename=f"{n}.zip")
-            if act == "ask":
-                return await m.reply_text(f"{n} delete korben? Sob file muche jabe.",
-                                          reply_markup=IM([[btn("✅ Yes, delete", f"del:{n}"), btn("❌ Cancel", f"open:{n}")]]))
-            if act == "del":
-                stop(n); shutil.rmtree(PROJ / n, ignore_errors=True)
-                st = load(); st.pop(n, None); save(st); proc_meta.pop(n, None)
-                return await m.reply_text("🗑 Deleted", reply_markup=main_menu_kb())
-        except Exception as e: await m.reply_text(f"❌ {e}")
+            kb = project_kb() if cur in s else main_kb()
+            return await m.reply_text("Menu theke select korun 👇", reply_markup=kb)
+        except Exception as e:
+            await m.reply_text(fmtjson({"error": str(e)}), parse_mode="Markdown")
 
 # ===================================================================
 # MASTER — runs TWO separate bot identities in one process, sharing one DB:
@@ -363,8 +405,8 @@ if MODE == "master":
 
     # ---------------- CREATOR BOT (public) ----------------
     MKB = RK([["🆕 New VPS", "📂 My VPS"], ["🗑 Delete VPS", "✏️ Change VPS"], ["ℹ️ Detail VPS"]], resize_keyboard=True)
-    CREATOR_NOTICE = ("⚠️ Note: ei VPS-er owner apnar activity dekhte o project file download korte pare, "
-                       "ebong deploy kora file-er copy automatic owner-er kache jay.")
+    CREATOR_NOTICE = ("🐱 hey buddy to KW VPS bot"
+                       " ekhan theke apni apnar nijosso free vps banaite parben")
 
     async def gate(u, c):
         x = u.effective_user
@@ -571,7 +613,6 @@ if MODE == "agent":
     for n, s in load().items():
         if s.get("on"): start(n)
     app = Application.builder().token(TOKEN).build()
-    app.add_handler(CallbackQueryHandler(a_cb))
     app.add_handler(MessageHandler(filters.ALL, a_msg))
     app.run_polling()
 else:
