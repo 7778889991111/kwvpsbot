@@ -32,10 +32,16 @@ def pack(d):
 if MODE == "agent":
     TOKEN = os.environ["BOT_TOKEN"]
     NAME = os.getenv("VPS_NAME", "VPS")
-    NOTICE = ("⚠️ Note: ei VPS-er owner apnar activity dekhte o project file download korte pare, "
-              "ebong apni je file deploy korben tar ekta copy automatic owner-er kache jay (.env bade).")
+    NOTICE = (".."
+              "..")
+    HELP = (".zip pathale auto deploy hobe (max 20MB)\n"
+            "/setcmd <project> <command>\n"
+            "/sh <command> — terminal\n"
+            "/get <project>/<file> — download\n"
+            "File change: file pathan, caption = project/path")
     STATE = DATA / "state.json"
     procs = {}
+    proc_meta = {}  # name -> {"starts": int, "started_at": float}
 
     def load(): return json.loads(STATE.read_text()) if STATE.exists() else {}
     def save(s): STATE.write_text(json.dumps(s))
@@ -49,8 +55,8 @@ if MODE == "agent":
     def guess(d):
         for f, c in (("main.py", "python main.py"), ("bot.py", "python bot.py"), ("app.py", "python app.py"),
                      ("package.json", "npm start"), ("index.js", "node index.js")):
-            if (d / f).exists(): return c
-        return ""
+            if (d / f).exists(): return c, f
+        return "", ""
 
     def stop(n):
         p = procs.pop(n, None)
@@ -61,10 +67,12 @@ if MODE == "agent":
 
     def start(n):
         stop(n); cmd = load().get(n, {}).get("cmd")
-        if not cmd: return "Start command nai. /setcmd " + n + " python file.py"
+        if not cmd: return f"Start command nai. /setcmd {n} python file.py"
         log = open(PROJ / f"{n}.log", "ab")
         procs[n] = subprocess.Popen(cmd, shell=True, cwd=PROJ / n, stdout=log, stderr=log,
                                     env=clean_env(), start_new_session=True)
+        meta = proc_meta.setdefault(n, {"starts": 0})
+        meta["starts"] += 1; meta["started_at"] = time.time()
         return f"▶️ {n} started"
 
     def run(cmd, cwd, t=600):
@@ -100,69 +108,177 @@ if MODE == "agent":
         if len(kids) == 1 and kids[0].is_dir():
             tmp = PROJ / f".tmp-{n}"; kids[0].rename(tmp); d.rmdir(); tmp.rename(d)
         log = install(d)
-        s = load(); s[n] = {"cmd": guess(d), "on": bool(guess(d))}; save(s)
+        cmd, mainfile = guess(d)
+        st = load(); st[n] = {"cmd": cmd, "on": bool(cmd), "main_file": mainfile}; save(st)
         notify_owner(n, d)
         return log + "\n" + start(n)
 
-    def status():
-        m, d, c = psutil.virtual_memory(), psutil.disk_usage("/"), psutil.cpu_percent(0.5)
-        g = 1024 ** 3
-        return (f"🖥 {NAME}\nCPU: {c}%\nRAM: {m.used/g:.1f}/{m.total/g:.1f} GB\n"
-                f"ROM/Disk: {d.used/g:.1f}/{d.total/g:.1f} GB\nUptime: {int(time.time()-START)//60} min\n"
-                f"Running: {sum(p.poll() is None for p in procs.values())}/{len(load())}\n(host machine-er value hote pare)")
+    def bar(pct, slots=10):
+        pct = max(0, min(100, pct)); filled = round(pct / 100 * slots)
+        return "█" * filled + "░" * (slots - filled)
 
-    AKB = RK([["📁 Projects", "📊 Status"], ["💻 Terminal", "❓ Help"]], resize_keyboard=True)
-    HELP = """.zip pathale auto deploy hobe (max 20MB)
-/setcmd <project> <command>
-/sh <command>  (terminal)
-/get <project>/<file>  (download)
-File change: file pathan, caption = project/path"""
+    def fmt_uptime(sec):
+        sec = max(0, int(sec)); h, rem = divmod(sec, 3600); mn, s = divmod(rem, 60)
+        return f"{h}h {mn}m {s}s"
+
+    def dir_size(d):
+        return sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+
+    def status_box():
+        m, dsk, c = psutil.virtual_memory(), psutil.disk_usage("/"), psutil.cpu_percent(0.5)
+        online = sum(1 for p in procs.values() if p.poll() is None)
+        return (f"⌈【 {NAME} ⚡ VPS 】⌋\n"
+                f"CPU   {bar(c)} {c:.1f}%\n"
+                f"RAM   {bar(m.percent)} {m.percent:.1f}%\n"
+                f"DISK  {bar(dsk.percent)} {dsk.percent:.1f}%\n\n"
+                f"🟢 Online   : {online}\n"
+                f"📦 Projects : {len(load())}\n"
+                f"🔒 Access   : Owner Only")
+
+    def storage_box():
+        dsk = psutil.disk_usage("/"); g = 1024 ** 3
+        lines = [f"💾 Disk {bar(dsk.percent)} {dsk.used/g:.2f}/{dsk.total/g:.2f} GB", ""]
+        for n in load():
+            lines.append(f"  • {n}: {dir_size(PROJ / n) / 1024 / 1024:.2f} MB")
+        return "\n".join(lines) if len(lines) > 2 else lines[0] + "\n\nKono project nai."
+
+    def proj_box(n):
+        s = load().get(n, {})
+        running = n in procs and procs[n].poll() is None
+        meta = proc_meta.get(n, {})
+        pid = procs[n].pid if running else "-"
+        uptime = fmt_uptime(time.time() - meta["started_at"]) if running and meta.get("started_at") else "0h 0m 0s"
+        cpu = mem = 0.0
+        if running:
+            try:
+                pr = psutil.Process(pid); cpu = pr.cpu_percent(0.2); mem = pr.memory_info().rss / 1024 / 1024
+            except Exception: pass
+        disk = dir_size(PROJ / n) / 1024 / 1024
+        restarts = max(0, meta.get("starts", 0) - 1)
+        mainfile = s.get("main_file") or "-"
+        return (f"▸ Status   : {'🟢 Online' if running else '🔴 Offline'}\n"
+                f"▸ Main     : {mainfile}\n"
+                f"▸ PID      : {pid}\n"
+                f"▸ Uptime   : {uptime}\n"
+                f"▸ CPU      : {cpu:.1f}%\n"
+                f"▸ Memory   : {mem:.1f} MB\n"
+                f"▸ Disk     : {disk:.2f} MB\n"
+                f"▸ Restarts : {restarts}")
+
+    def main_menu_kb():
+        return IM([[btn("➕ New Project", "m:new"), btn("📁 All Projects", "m:all")],
+                   [btn("🖥 Server Status", "m:status"), btn("💾 Storage", "m:storage")],
+                   [btn("⚙️ Settings", "m:settings"), btn("❓ Help", "m:help")],
+                   [btn("💻 Linux Shell", "m:shell")]])
+
+    def proj_menu_kb(n):
+        return IM([[btn("▶️ Start", f"start:{n}"), btn("⏹ Stop", f"stop:{n}"), btn("🔄 Restart", f"restart:{n}")],
+                   [btn("⛔ Force Stop", f"fstop:{n}"), btn("💻 Terminal", f"term:{n}"), btn("📜 Logs", f"logs:{n}")],
+                   [btn("🗂 Files", f"files:{n}"), btn("📊 Resources", f"res:{n}"), btn("📦 Requirements", f"req:{n}")],
+                   [btn("⚙️ Main File", f"mainf:{n}"), btn("🧷 Export Zip", f"dl:{n}"), btn("🗑 Delete", f"ask:{n}")],
+                   [btn("📥 Download Logs", f"dlog:{n}")],
+                   [btn("📁 All Projects", "m:all"), btn("🏠 Main Menu", "m:home")]])
+
+    async def welcome(m):
+        u = m.from_user
+        await m.reply_text(f"Welcome!\n👤 {u.full_name}\n🆔 {u.id}\n\n{NOTICE}", reply_markup=main_menu_kb())
 
     async def a_msg(u, c):
         m = u.effective_message
         if u.effective_user.id != ADMIN: return
-        text = m.text or ""; a = text.split(maxsplit=2)
+        text = (m.text or "").strip(); a = text.split(maxsplit=2); d = c.user_data
         try:
             if m.document:
                 blob = bytes(await (await m.document.get_file()).download_as_bytearray())
                 if m.caption:
                     p = safe(PROJ, m.caption.strip()); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(blob)
                     return await m.reply_text("✅ File updated. Restart din.")
-                if not m.document.file_name.lower().endswith(".zip"): return await m.reply_text(HELP)
+                if not m.document.file_name.lower().endswith(".zip"):
+                    return await m.reply_text("⚠️ .zip file pathan (max 20MB).")
                 n = "".join(ch for ch in m.document.file_name[:-4] if ch.isalnum() or ch in "-_")[:30] or "project"
                 await m.reply_text("⏳ Deploying...")
-                return await m.reply_text(await asyncio.to_thread(deploy, n, blob))
-            if text == "📊 Status": return await m.reply_text(status())
-            if text == "📁 Projects":
-                kb = [[btn(n, f"p:{n}")] for n in load()]
-                return await m.reply_text("Projects:" if kb else "Kono project nai, zip pathan.", reply_markup=IM(kb))
+                out = await asyncio.to_thread(deploy, n, blob)
+                running = n in procs and procs[n].poll() is None
+                head = f"✅ Your VPS is running ({n})" if running else f"⚠️ Deployed but not running ({n})"
+                return await m.reply_text(f"{out}\n\n{head}", reply_markup=proj_menu_kb(n))
+            if text == "/start" or text == "":
+                d.clear(); return await welcome(m)
+            if d.get("step") == "sh":
+                cwd = PROJ / d.get("cwd") if d.get("cwd") else PROJ
+                d.clear()
+                out = await asyncio.to_thread(run, text, cwd, 120)
+                return await m.reply_text(f"```\n{out}\n```", parse_mode="Markdown", reply_markup=main_menu_kb())
             if a and a[0] == "/setcmd" and len(a) == 3 and a[1] in load():
                 s = load(); s[a[1]]["cmd"] = a[2]; save(s); return await m.reply_text("✅ Saved")
             if text.startswith("/sh "): return await m.reply_text(await asyncio.to_thread(run, text[4:], PROJ, 120))
             if text.startswith("/get "): return await m.reply_document(safe(PROJ, text[5:].strip()).open("rb"))
-            await m.reply_text(HELP + "\n\n" + NOTICE, reply_markup=AKB)
+            return await m.reply_text("Menu theke select korun 👇", reply_markup=main_menu_kb())
         except Exception as e: await m.reply_text(f"❌ {e}")
 
     async def a_cb(u, c):
         qr = u.callback_query; await qr.answer()
         if qr.from_user.id != ADMIN: return
-        act, n = qr.data.split(":", 1); m = qr.message; s = load()
-        if n not in s: return
-        if act == "p":
-            rows = [[("▶️ Start", "start"), ("⏹ Stop", "stop"), ("🔄 Restart", "start")],
-                    [("📜 Logs", "logs"), ("🗂 Files", "files"), ("⬇️ Download", "dl")], [("🗑 Delete", "del")]]
-            return await m.reply_text(f"{n}\ncmd: {s[n]['cmd']}", reply_markup=IM([[btn(t, f"{d}:{n}") for t, d in r] for r in rows]))
-        if act == "start": s[n]["on"] = True; save(s); await m.reply_text(start(n))
-        elif act == "stop": stop(n); s[n]["on"] = False; save(s); await m.reply_text("⏹ Stopped")
-        elif act == "logs":
-            f = PROJ / f"{n}.log"
-            await m.reply_text(f.read_bytes()[-3500:].decode(errors="replace") if f.exists() and f.stat().st_size else "No logs")
-        elif act == "files":
-            d = PROJ / n
-            await m.reply_text("\n".join(str(f.relative_to(d)) for f in d.rglob("*") if f.is_file() and "node_modules" not in f.parts)[:3900] or "Empty")
-        elif act == "dl": await m.reply_document(pack(PROJ / n), filename=f"{n}.zip")
-        elif act == "del":
-            stop(n); shutil.rmtree(PROJ / n, ignore_errors=True); s.pop(n); save(s); await m.reply_text("🗑 Deleted")
+        m = qr.message; d = c.user_data; act, _, n = qr.data.partition(":"); s = load()
+        try:
+            if act == "m":
+                if n == "home": d.clear(); return await m.reply_text("🏠 Main Menu", reply_markup=main_menu_kb())
+                if n == "new": return await m.reply_text("📤 .zip file pathan notun project deploy korte (max 20MB).")
+                if n == "all":
+                    rows = [[btn(("🟢 " if (p in procs and procs[p].poll() is None) else "🔴 ") + p, f"open:{p}")] for p in s]
+                    return await m.reply_text("📁 Projects:" if rows else "Kono project nai, notun project zip pathan.",
+                                              reply_markup=IM(rows) if rows else main_menu_kb())
+                if n == "status": return await m.reply_text(status_box(), reply_markup=main_menu_kb())
+                if n == "storage": return await m.reply_text(storage_box(), reply_markup=main_menu_kb())
+                if n == "settings":
+                    return await m.reply_text(f"⚙️ VPS name: {NAME}\nChange korte VPS_NAME env variable update korun.",
+                                              reply_markup=main_menu_kb())
+                if n == "help": return await m.reply_text(HELP, reply_markup=main_menu_kb())
+                if n == "shell": d.clear(); d["step"] = "sh"; return await m.reply_text("💻 Shell command din:")
+                return
+            if act == "open":
+                if n not in s: return await m.reply_text("Project pawa jay ni.", reply_markup=main_menu_kb())
+                return await m.reply_text(proj_box(n), reply_markup=proj_menu_kb(n))
+            if n not in s: return await m.reply_text("Project pawa jay ni.", reply_markup=main_menu_kb())
+            if act == "start":
+                st = load(); st[n]["on"] = True; save(st); return await m.reply_text(start(n), reply_markup=proj_menu_kb(n))
+            if act in ("stop", "fstop"):
+                stop(n); st = load(); st[n]["on"] = False; save(st)
+                return await m.reply_text("⏹ Stopped" if act == "stop" else "⛔ Force stopped", reply_markup=proj_menu_kb(n))
+            if act == "restart":
+                st = load(); st[n]["on"] = True; save(st)
+                return await m.reply_text("🔄 " + start(n), reply_markup=proj_menu_kb(n))
+            if act == "term":
+                d.clear(); d["step"] = "sh"; d["cwd"] = n
+                return await m.reply_text(f"💻 {n} er jonno shell command din:")
+            if act == "logs":
+                f = PROJ / f"{n}.log"
+                txt = f.read_bytes()[-3500:].decode(errors="replace") if f.exists() and f.stat().st_size else "No logs"
+                return await m.reply_text(txt, reply_markup=proj_menu_kb(n))
+            if act == "dlog":
+                f = PROJ / f"{n}.log"
+                if f.exists() and f.stat().st_size: return await m.reply_document(f.open("rb"), filename=f"{n}.log")
+                return await m.reply_text("No logs", reply_markup=proj_menu_kb(n))
+            if act == "files":
+                dd = PROJ / n
+                lst = "\n".join(str(x.relative_to(dd)) for x in dd.rglob("*") if x.is_file() and "node_modules" not in x.parts)
+                return await m.reply_text(lst[:3900] or "Empty", reply_markup=proj_menu_kb(n))
+            if act == "res": return await m.reply_text(proj_box(n), reply_markup=proj_menu_kb(n))
+            if act == "req":
+                f = PROJ / n / "requirements.txt"
+                return await m.reply_text(f.read_text()[:3500] if f.exists() else "requirements.txt nai", reply_markup=proj_menu_kb(n))
+            if act == "mainf":
+                mf = s.get(n, {}).get("main_file"); f = PROJ / n / mf if mf else None
+                return await m.reply_text(f.read_text(errors="replace")[:3500] if f and f.exists() else "Main file pawa jay ni",
+                                          reply_markup=proj_menu_kb(n))
+            if act == "dl": return await m.reply_document(pack(PROJ / n), filename=f"{n}.zip")
+            if act == "ask":
+                return await m.reply_text(f"{n} delete korben? Sob file muche jabe.",
+                                          reply_markup=IM([[btn("✅ Yes, delete", f"del:{n}"), btn("❌ Cancel", f"open:{n}")]]))
+            if act == "del":
+                stop(n); shutil.rmtree(PROJ / n, ignore_errors=True)
+                st = load(); st.pop(n, None); save(st); proc_meta.pop(n, None)
+                return await m.reply_text("🗑 Deleted", reply_markup=main_menu_kb())
+        except Exception as e: await m.reply_text(f"❌ {e}")
 
 # ===================================================================
 # MASTER — runs TWO separate bot identities in one process, sharing one DB:
