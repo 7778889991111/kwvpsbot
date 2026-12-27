@@ -480,7 +480,7 @@ if MODE == "master":
             if act == "new":
                 d.clear(); d.update(step="api", host=arg)
                 link = "https://dashboard.render.com/u/settings#api-keys" if arg == "render" else "https://railway.com/account/tokens"
-                return await m.reply_text("Login kore API token banan, tarpor ekhane pathan.\n(Age GitHub account connect korun.)",
+                return await m.reply_text("Login kore API token banan, tarpor ekhane pathan.",
                                           reply_markup=IM([[IB("🔑 Get Token", url=link)]]))
             vid = arg.split(":")[0]
             found = q("SELECT * FROM vps WHERE id=? AND uid=?", int(vid), uid)
