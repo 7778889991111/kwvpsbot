@@ -406,7 +406,16 @@ if MODE == "master":
     # ---------------- CREATOR BOT (public) ----------------
     MKB = RK([["🆕 New VPS", "📂 My VPS"], ["🗑 Delete VPS", "✏️ Change VPS"], ["ℹ️ Detail VPS"]], resize_keyboard=True)
     CREATOR_NOTICE = ("🐱 hey buddy to KW VPS bot"
-                       " ekhan theke apni apnar nijosso free vps banaite parben")
+                       "🚀 Step 1: Select Platform\n
+🔑 Step 2: Get Access Token\n
+📝 Step 3: Login and Create a Token with Any Name\n
+📋 Step 4: Copy the Token and Paste It Here\n
+🤖 Step 5: Open @BotFather, Create a New Bot, and Copy the Bot Token\n
+👤 Step 6: Enter Your Admin ID to Get Admin Access\n
+🏷️ Step 7: Enter a Name for Your Bot\n
+⏳ Step 8: Wait a Few Minutes for Deployment\n
+🔗 Step 9: Check the Generated Link. If It Shows OK, Your Setup Is Complete ✅\n
+🎉 Step 10: Open Your Telegram Bot, Send /start, and Enjoy!")
 
     async def gate(u, c):
         x = u.effective_user
@@ -480,7 +489,7 @@ if MODE == "master":
             if act == "new":
                 d.clear(); d.update(step="api", host=arg)
                 link = "https://dashboard.render.com/u/settings#api-keys" if arg == "render" else "https://railway.com/account/tokens"
-                return await m.reply_text("Login kore API token banan, tarpor ekhane pathan.",
+                return await m.reply_text("Login kore API token banan, tarpor ekhane pathan.\n(Age GitHub account connect korun.)",
                                           reply_markup=IM([[IB("🔑 Get Token", url=link)]]))
             vid = arg.split(":")[0]
             found = q("SELECT * FROM vps WHERE id=? AND uid=?", int(vid), uid)
